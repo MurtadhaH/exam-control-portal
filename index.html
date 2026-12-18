@@ -1,0 +1,609 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>منصة إدارة وتوثيق القاعات الامتحانية</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/style.css" />
+  <!-- Google Identity Services (OAuth 2.0 ID Token) -->
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <!-- قارئ QR بالكاميرا والصور -->
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
+  <!-- مولد رموز QR للطباعة -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js" defer></script>
+</head>
+<body>
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <!-- الشريط العلوي -->
+  <header class="topbar no-print">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-badge">IU</div>
+        <div>
+          <h1 class="brand-title">نظام توثيق القاعات الامتحانية</h1>
+          <p class="brand-sub" id="brand-subtitle">كلية التقنيات الطبية — لجنة الامتحانات الموحدة</p>
+        </div>
+      </div>
+      <nav class="role-tabs" role="tablist">
+        <button class="role-tab active" data-view="sector" role="tab" aria-selected="true">مسؤول القطاع</button>
+        <button class="role-tab" data-view="admin" role="tab" aria-selected="false">مسؤول الامتحانات الموحدة</button>
+        <button class="role-tab" data-view="dept" role="tab" aria-selected="false">رئيس القسم</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- تنبيه في حال عدم ضبط إعدادات الربط -->
+    <div id="config-warning" class="alert alert-warning no-print hidden">
+      <strong>تنبيه إعداد:</strong> يرجى ضبط <code>SCRIPT_URL</code> و<code>GOOGLE_CLIENT_ID</code> في الملف <code>js/config.js</code> قبل الاستخدام الفعلي.
+    </div>
+
+    <!-- =================================================================== -->
+    <!-- 1. بوابة مسؤول القطاع (Google OAuth + QR Scanner + Form)            -->
+    <!-- =================================================================== -->
+    <section id="view-sector" class="view-section active">
+      <!-- شاشة الدخول بحساب Google -->
+      <div id="sector-auth-card" class="card auth-card">
+        <h2>دخول مسؤول القطاع (مدير المنطقة)</h2>
+        <p class="muted">لأغراض الأمان وتوثيق المسؤولية، يُشترط التحقق من بريدك الإلكتروني عبر Google قبل مسح رمز القاعة أو رفع أي بيانات.</p>
+        <div id="google-signin-btn" class="gsi-wrap"></div>
+        <div id="sector-auth-status" class="status-line"></div>
+      </div>
+
+      <!-- شاشة التسجيل لمرة واحدة -->
+      <div id="sector-profile-card" class="card hidden">
+        <h2>تسجيل بيانات مسؤول القطاع (لمرة واحدة فقط)</h2>
+        <p class="muted">البريد الموثّق: <strong id="profile-verified-email"></strong> — ستُحفظ بياناتك تلقائياً ولن يُطلب إدخالها مجدداً.</p>
+        <form id="sector-profile-form" class="form-grid">
+          <div class="field">
+            <label for="prof-fullname">الاسم الكامل (اسم مدير المنطقة) *</label>
+            <input type="text" id="prof-fullname" required placeholder="مثال: م.م. مرتضى حسين حسن" />
+          </div>
+          <div class="field">
+            <label for="prof-phone">رقم الهاتف *</label>
+            <input type="tel" id="prof-phone" required placeholder="07XXXXXXXXX" dir="ltr" />
+          </div>
+          <div class="field">
+            <label for="prof-sector">القسم / القطاع المسؤول عنه *</label>
+            <input type="text" id="prof-sector" required placeholder="مثال: قطاع بناية التقنيات الطبية" />
+          </div>
+          <div class="field">
+            <label for="prof-notes">ملاحظات / الصفة (اختياري)</label>
+            <input type="text" id="prof-notes" placeholder="مثال: مسؤول قطاع الدور الأول" />
+          </div>
+          <div class="field-full">
+            <button type="submit" class="btn btn-primary" id="btn-save-profile">حفظ البيانات والمتابعة</button>
+          </div>
+        </form>
+      </div>
+
+      <!-- مساحة العمل بعد التحقق والتسجيل -->
+      <div id="sector-workspace" class="hidden">
+        <!-- شريط هوية مسؤول القطاع -->
+        <div class="card user-bar">
+          <div>
+            <strong id="sector-bar-name"></strong>
+            <span class="badge" id="sector-bar-sector"></span>
+            <div class="small muted" id="sector-bar-email"></div>
+          </div>
+          <div class="user-bar-actions">
+            <button type="button" class="btn btn-outline btn-sm" id="btn-edit-profile">تعديل بياناتي</button>
+            <button type="button" class="btn btn-danger-outline btn-sm" id="btn-sector-logout">تسجيل الخروج</button>
+          </div>
+        </div>
+
+        <!-- خطوة اختيار القاعة (QR أو يدوي) -->
+        <div id="sector-hall-picker" class="card">
+          <h2>اختيار القاعة الامتحانية</h2>
+          <p class="muted">امسح رمز الـ QR الملصق على باب القاعة باستخدام الزر أدناه (الرمز مشفر ولا يفتح للطلبة)، أو اختر رقم القاعة يدوياً.</p>
+
+          <div class="qr-launch-box">
+            <button type="button" class="btn btn-scan" id="btn-open-qr-scanner">
+              <span class="scan-icon">📷</span>
+              <span>مسح رمز QR الخاص بالقاعة</span>
+            </button>
+            <label class="btn btn-outline btn-file">
+              <span>أو التقاط/رفع صورة QR</span>
+              <input type="file" id="qr-file-input" accept="image/*" capture="environment" hidden />
+            </label>
+          </div>
+
+          <!-- حاوية الكاميرا -->
+          <div id="qr-scanner-panel" class="scanner-panel hidden">
+            <div id="qr-reader"></div>
+            <button type="button" class="btn btn-danger-outline btn-sm" id="btn-close-qr-scanner">إغلاق الكاميرا</button>
+          </div>
+
+          <div class="divider-label"><span>أو إدخال رقم القاعة يدوياً</span></div>
+
+          <div class="manual-hall-row">
+            <div class="field grow">
+              <label for="manual-hall-input">رقم القاعة</label>
+              <input type="text" id="manual-hall-input" list="halls-datalist" placeholder="اكتب رقم القاعة مثل O1C01 أو MLT-H2" autocomplete="off" />
+              <datalist id="halls-datalist"></datalist>
+            </div>
+            <button type="button" class="btn btn-primary" id="btn-open-manual-hall">فتح استمارة القاعة</button>
+          </div>
+        </div>
+
+        <!-- استمارة تقرير القاعة -->
+        <div id="sector-report-card" class="card hidden">
+          <div class="card-header-row">
+            <div>
+              <h2>استمارة توثيق القاعة الامتحانية</h2>
+              <span class="badge badge-info" id="report-entry-badge">مسح QR</span>
+            </div>
+            <button type="button" class="btn btn-outline btn-sm" id="btn-change-hall">تغيير القاعة</button>
+          </div>
+
+          <form id="hall-report-form" novalidate>
+            <!-- القسم 1: بيانات القاعة -->
+            <div class="section-box">
+              <h3>1. بيانات القاعة والمنطقة</h3>
+              <div class="form-grid">
+                <div class="field">
+                  <label for="rep-manager">اسم مدير المنطقة *</label>
+                  <input type="text" id="rep-manager" required />
+                </div>
+                <div class="field">
+                  <label for="rep-date">التاريخ *</label>
+                  <input type="date" id="rep-date" required />
+                </div>
+                <div class="field">
+                  <label for="rep-shift">الوجبة *</label>
+                  <select id="rep-shift" required></select>
+                </div>
+                <div class="field">
+                  <label for="rep-building">اسم البناية *</label>
+                  <input type="text" id="rep-building" required placeholder="مثال: التقنيات الطبية" />
+                </div>
+                <div class="field">
+                  <label for="rep-hall">رقم القاعة *</label>
+                  <input type="text" id="rep-hall" required />
+                </div>
+              </div>
+            </div>
+
+            <!-- القسم 2: إحصائية الطلبة -->
+            <div class="section-box">
+              <h3>2. إحصائية الطلبة في القاعة</h3>
+              <div class="form-grid cols-3">
+                <div class="field">
+                  <label for="rep-total">عدد الطلبة في القاعة *</label>
+                  <input type="number" id="rep-total" min="0" required placeholder="0" />
+                </div>
+                <div class="field">
+                  <label for="rep-present">عدد الطلبة الحضور *</label>
+                  <input type="number" id="rep-present" min="0" required placeholder="0" />
+                </div>
+                <div class="field">
+                  <label for="rep-absent">عدد الطلبة الغياب *</label>
+                  <input type="number" id="rep-absent" min="0" required placeholder="0" />
+                </div>
+              </div>
+              <div id="count-validation-msg" class="validation-hint"></div>
+            </div>
+
+            <!-- القسم 3: الطلبة الغائبون -->
+            <div class="section-box">
+              <div class="section-head">
+                <h3>3. أسماء الطلبة الغائبين (<span id="absent-list-count">0</span>)</h3>
+              </div>
+              <p class="small muted">ابحث بكود الطالب أو اسمه ليتم إكمال بياناته (القسم والمرحلة) تلقائياً.</p>
+
+              <div class="autocomplete-wrap">
+                <input type="text" id="student-search-input" placeholder="ابحث بكود الطالب أو الاسم..." autocomplete="off" />
+                <div id="student-suggestions" class="suggestions-list hidden"></div>
+              </div>
+
+              <details class="manual-fallback">
+                <summary>إضافة طالب غير موجود في قاعدة البيانات يدوياً</summary>
+                <div class="form-grid cols-4 mt-8">
+                  <input type="text" id="man-st-code" placeholder="كود الطالب (اختياري)" />
+                  <input type="text" id="man-st-name" placeholder="اسم الطالب الكامل *" />
+                  <select id="man-st-dept"></select>
+                  <select id="man-st-stage"></select>
+                </div>
+                <button type="button" class="btn btn-outline btn-sm mt-8" id="btn-add-manual-student">+ إضافة الطالب للقائمة</button>
+              </details>
+
+              <div class="table-wrap mt-12">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>#</th>
+                      <th>كود الطالب</th>
+                      <th>اسم الطالب</th>
+                      <th>القسم</th>
+                      <th>المرحلة</th>
+                      <th>حذف</th>
+                    </tr>
+                  </thead>
+                  <tbody id="absent-students-tbody">
+                    <tr class="empty-row"><td colspan="6">لا يوجد طلبة غائبون مضافون حالياً</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- القسم 4: المراقبون (الحضور والغياب) -->
+            <div class="section-box">
+              <div class="section-head">
+                <h3>4. المراقبون (الحضور والغياب)</h3>
+                <button type="button" class="btn btn-outline btn-sm hidden" id="btn-load-scheduled-proctors">جلب مراقبي القاعة من جدول اليوم</button>
+              </div>
+              <p class="small muted">ابحث باسم المراقب لإكمال القسم ونوع الملاك تلقائياً، ثم أضفه كحاضر أو غائب.</p>
+
+              <div class="proctor-picker-row">
+                <div class="autocomplete-wrap grow">
+                  <input type="text" id="proctor-search-input" placeholder="اكتب اسم المراقب للبحث التلقائي..." autocomplete="off" />
+                  <div id="proctor-suggestions" class="suggestions-list hidden"></div>
+                </div>
+                <div class="proctor-status-btns">
+                  <button type="button" class="btn btn-success btn-sm" id="btn-add-proctor-present" disabled>+ إضافة كحاضر</button>
+                  <button type="button" class="btn btn-danger btn-sm" id="btn-add-proctor-absent" disabled>+ إضافة كغائب</button>
+                </div>
+              </div>
+              <div id="selected-proctor-preview" class="selected-pill hidden"></div>
+
+              <div class="split-2 mt-12">
+                <div>
+                  <h4 class="sub-head text-success">المراقبون الحضور (<span id="present-proctors-count">0</span>)</h4>
+                  <div class="table-wrap">
+                    <table class="data-table compact">
+                      <thead>
+                        <tr><th>الاسم</th><th>القسم</th><th>الملاك</th><th></th></tr>
+                      </thead>
+                      <tbody id="present-proctors-tbody">
+                        <tr class="empty-row"><td colspan="4">لم يُضف مراقبون حضور</td></tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+                <div>
+                  <h4 class="sub-head text-danger">المراقبون الغياب (<span id="absent-proctors-count">0</span>)</h4>
+                  <div class="table-wrap">
+                    <table class="data-table compact">
+                      <thead>
+                        <tr><th>الاسم</th><th>القسم</th><th>الملاك</th><th></th></tr>
+                      </thead>
+                      <tbody id="absent-proctors-tbody">
+                        <tr class="empty-row"><td colspan="4">لا يوجد مراقبون غائبون</td></tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- القسم 5: ملاحظات وإرسال -->
+            <div class="section-box">
+              <div class="field">
+                <label for="rep-notes">ملاحظات إضافية (اختياري)</label>
+                <textarea id="rep-notes" rows="2" placeholder="أي ملاحظة حول سير الامتحان في القاعة..."></textarea>
+              </div>
+              <div class="submit-bar">
+                <button type="submit" class="btn btn-primary btn-lg" id="btn-submit-report">إرسال وتوثيق التقرير</button>
+              </div>
+            </div>
+          </form>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- 2. بوابة مسؤول الامتحانات الموحدة (UNIFIED_ADMIN)                   -->
+    <!-- =================================================================== -->
+    <section id="view-admin" class="view-section">
+      <!-- شاشة تسجيل الدخول -->
+      <div id="admin-login-card" class="card auth-card">
+        <h2>دخول مسؤول الامتحانات الموحدة</h2>
+        <p class="muted">أدخل اسم المستخدم والرمز السري المخصصين لك.</p>
+        <form id="admin-login-form" class="form-stack">
+          <div class="field">
+            <label for="admin-username">اسم المستخدم</label>
+            <input type="text" id="admin-username" required autocomplete="username" dir="ltr" />
+          </div>
+          <div class="field">
+            <label for="admin-password">الرمز السري</label>
+            <input type="password" id="admin-password" required autocomplete="current-password" dir="ltr" />
+          </div>
+          <button type="submit" class="btn btn-primary" id="btn-admin-login">تسجيل الدخول</button>
+        </form>
+      </div>
+
+      <!-- لوحة التحكم -->
+      <div id="admin-dashboard" class="hidden">
+        <div class="card user-bar no-print">
+          <div>
+            <strong id="admin-bar-name">مسؤول الامتحانات الموحدة</strong>
+            <span class="badge badge-navy">صلاحية شاملة — جميع الأقسام</span>
+          </div>
+          <div class="user-bar-actions">
+            <button type="button" class="btn btn-outline btn-sm" id="btn-admin-refresh">تحديث البيانات ↻</button>
+            <button type="button" class="btn btn-danger-outline btn-sm" id="btn-admin-logout">خروج</button>
+          </div>
+        </div>
+
+        <!-- مؤشرات سريعة -->
+        <div class="kpi-grid no-print">
+          <div class="kpi-card"><span class="kpi-label">تقارير القاعات</span><strong id="kpi-admin-reports">0</strong></div>
+          <div class="kpi-card"><span class="kpi-label">إجمالي الطلبة</span><strong id="kpi-admin-total">0</strong></div>
+          <div class="kpi-card kpi-ok"><span class="kpi-label">الطلبة الحضور</span><strong id="kpi-admin-present">0</strong></div>
+          <div class="kpi-card kpi-err"><span class="kpi-label">الطلبة الغياب</span><strong id="kpi-admin-absent">0</strong></div>
+          <div class="kpi-card"><span class="kpi-label">المراقبون الحضور</span><strong id="kpi-admin-proc-p">0</strong></div>
+          <div class="kpi-card kpi-err"><span class="kpi-label">المراقبون الغياب</span><strong id="kpi-admin-proc-a">0</strong></div>
+        </div>
+
+        <!-- تبويبات داخلية للأدمن -->
+        <div class="sub-tabs no-print">
+          <button class="sub-tab active" data-admin-tab="reports">التقارير الواردة</button>
+          <button class="sub-tab" data-admin-tab="absents">الطلبة الغائبون</button>
+          <button class="sub-tab" data-admin-tab="proctors">المراقبون</button>
+          <button class="sub-tab" data-admin-tab="qr">طباعة QR للقاعات (A4)</button>
+          <button class="sub-tab" data-admin-tab="settings">المزامنة والحسابات</button>
+        </div>
+
+        <!-- شريط الفلاتر -->
+        <div id="admin-filter-bar" class="card filter-bar no-print">
+          <div class="field">
+            <label for="admin-filter-date">التاريخ</label>
+            <select id="admin-filter-date"><option value="">كل التواريخ</option></select>
+          </div>
+          <div class="field">
+            <label for="admin-filter-dept">القسم</label>
+            <select id="admin-filter-dept"><option value="">كل الأقسام</option></select>
+          </div>
+          <div class="field grow">
+            <label for="admin-filter-search">بحث سريع</label>
+            <input type="text" id="admin-filter-search" placeholder="ابحث برقم القاعة أو الاسم أو البناية..." />
+          </div>
+          <button type="button" class="btn btn-outline btn-sm" id="btn-admin-export-csv">تصدير CSV</button>
+        </div>
+
+        <!-- تبويب التقارير -->
+        <div id="admin-tab-reports" class="admin-panel active card">
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>التاريخ والوجبة</th>
+                  <th>البناية / القاعة</th>
+                  <th>مدير المنطقة</th>
+                  <th>الطلبة (كل/حضور/غياب)</th>
+                  <th>المراقبون (حضور/غياب)</th>
+                  <th>الأقسام</th>
+                  <th>الإدخال</th>
+                </tr>
+              </thead>
+              <tbody id="admin-reports-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- تبويب الغياب -->
+        <div id="admin-tab-absents" class="admin-panel card hidden">
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>التاريخ</th>
+                  <th>القاعة / البناية</th>
+                  <th>كود الطالب</th>
+                  <th>اسم الطالب</th>
+                  <th>القسم</th>
+                  <th>المرحلة</th>
+                  <th>مدير المنطقة</th>
+                </tr>
+              </thead>
+              <tbody id="admin-absents-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- تبويب المراقبين -->
+        <div id="admin-tab-proctors" class="admin-panel card hidden">
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>التاريخ</th>
+                  <th>القاعة</th>
+                  <th>الحالة</th>
+                  <th>اسم المراقب</th>
+                  <th>القسم</th>
+                  <th>نوع الملاك</th>
+                  <th>اللقب العلمي</th>
+                </tr>
+              </thead>
+              <tbody id="admin-proctors-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- تبويب طباعة QR للقاعات -->
+        <div id="admin-tab-qr" class="admin-panel card hidden">
+          <div class="card-header-row no-print">
+            <div>
+              <h3>توليد وطباعة رموز QR الموقّعة للقاعات (A4)</h3>
+              <p class="small muted">كل رمز يحمل توقيعاً مشفراً لبيانات القاعة فقط بدون رابط إنترنت، لمنع الطلبة من فتح الموقع.</p>
+            </div>
+            <div class="user-bar-actions">
+              <button type="button" class="btn btn-outline btn-sm" id="btn-reload-qr">تحديث القاعات</button>
+              <button type="button" class="btn btn-primary btn-sm" id="btn-print-qr">طباعة A4 🖨️</button>
+            </div>
+          </div>
+
+          <form id="admin-add-hall-form" class="form-grid cols-4 no-print mt-12">
+            <input type="text" id="new-hall-code" placeholder="رقم القاعة الجديدة (مثال: O1C04)" required />
+            <input type="text" id="new-hall-bldg" placeholder="اسم البناية" required />
+            <input type="text" id="new-hall-notes" placeholder="ملاحظة / الطابق (اختياري)" />
+            <button type="submit" class="btn btn-outline">+ إضافة قاعة جديدة</button>
+          </form>
+
+          <div id="qr-print-grid" class="qr-print-grid mt-12"></div>
+        </div>
+
+        <!-- تبويب المزامنة والحسابات -->
+        <div id="admin-tab-settings" class="admin-panel card hidden no-print">
+          <div class="section-box">
+            <h3>مزامنة القاعات والمراقبين من نظام المراقبات (moraqbat_state.json)</h3>
+            <p class="small muted">يجلب تلقائياً أسماء القاعات والمراقبين والأقسام ونوع الملاك من ملف <code>moraqbat_state.json</code> المحفوظ في Google Drive.</p>
+            <button type="button" class="btn btn-primary" id="btn-sync-moraqbat">مزامنة الآن من Google Drive ↻</button>
+          </div>
+
+          <div class="section-box mt-12">
+            <h3>إنشاء حساب رئيس قسم أو مسؤول امتحانات موحدة</h3>
+            <form id="admin-create-user-form" class="form-grid cols-3">
+              <div class="field">
+                <label for="nu-username">اسم المستخدم (بالإنجليزي) *</label>
+                <input type="text" id="nu-username" required dir="ltr" placeholder="head_anesthesia" />
+              </div>
+              <div class="field">
+                <label for="nu-fullname">الاسم الكامل *</label>
+                <input type="text" id="nu-fullname" required placeholder="رئيس قسم تقنيات التخدير" />
+              </div>
+              <div class="field">
+                <label for="nu-password">الرمز السري (6 أحرف فأكثر) *</label>
+                <input type="text" id="nu-password" required dir="ltr" minlength="6" />
+              </div>
+              <div class="field">
+                <label for="nu-role">الصلاحية *</label>
+                <select id="nu-role">
+                  <option value="DEPT_HEAD">رئيس قسم (يرى قسمه فقط)</option>
+                  <option value="UNIFIED_ADMIN">مسؤول الامتحانات الموحدة (الكل)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="nu-dept">القسم (إلزامي لرئيس القسم)</label>
+                <input type="text" id="nu-dept" list="depts-datalist" placeholder="مثال: تقنيات التخدير" />
+                <datalist id="depts-datalist"></datalist>
+              </div>
+              <div class="field align-end">
+                <button type="submit" class="btn btn-success">إنشاء الحساب</button>
+              </div>
+            </form>
+
+            <div class="table-wrap mt-12">
+              <table class="data-table compact">
+                <thead>
+                  <tr><th>المستخدم</th><th>الاسم</th><th>الصلاحية</th><th>القسم</th><th>الحالة</th><th>إجراء</th></tr>
+                </thead>
+                <tbody id="admin-users-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="section-box mt-12">
+            <h3>مسؤولو القطاعات المسجلون (<span id="admin-sm-count">0</span>)</h3>
+            <div class="table-wrap">
+              <table class="data-table compact">
+                <thead>
+                  <tr><th>الاسم</th><th>البريد الإلكتروني</th><th>الهاتف</th><th>القطاع</th><th>آخر دخول</th></tr>
+                </thead>
+                <tbody id="admin-sm-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- 3. بوابة رئيس القسم (DEPT_HEAD - عزل كامل للقسم فقط)                -->
+    <!-- =================================================================== -->
+    <section id="view-dept" class="view-section">
+      <div id="dept-login-card" class="card auth-card">
+        <h2>دخول رئيس القسم</h2>
+        <p class="muted">يعرض هذا الحساب بيانات قسمك فقط (الطلبة الغائبين والمراقبين التابعين لقسمك) بعزل تام من جهة الخادم.</p>
+        <form id="dept-login-form" class="form-stack">
+          <div class="field">
+            <label for="dept-username">اسم المستخدم</label>
+            <input type="text" id="dept-username" required autocomplete="username" dir="ltr" />
+          </div>
+          <div class="field">
+            <label for="dept-password">الرمز السري</label>
+            <input type="password" id="dept-password" required autocomplete="current-password" dir="ltr" />
+          </div>
+          <button type="submit" class="btn btn-primary" id="btn-dept-login">تسجيل الدخول</button>
+        </form>
+      </div>
+
+      <div id="dept-dashboard" class="hidden">
+        <div class="card user-bar no-print">
+          <div>
+            <strong id="dept-bar-name">رئيس القسم</strong>
+            <span class="badge" id="dept-bar-dept"></span>
+          </div>
+          <div class="user-bar-actions">
+            <button type="button" class="btn btn-outline btn-sm" id="btn-dept-refresh">تحديث ↻</button>
+            <button type="button" class="btn btn-outline btn-sm" id="btn-dept-export">تصدير CSV</button>
+            <button type="button" class="btn btn-danger-outline btn-sm" id="btn-dept-logout">خروج</button>
+          </div>
+        </div>
+
+        <div class="kpi-grid no-print">
+          <div class="kpi-card"><span class="kpi-label">القاعات المرتبطة بالقسم</span><strong id="kpi-dept-halls">0</strong></div>
+          <div class="kpi-card kpi-err"><span class="kpi-label">الطلبة الغائبون (قسمك)</span><strong id="kpi-dept-absents">0</strong></div>
+          <div class="kpi-card kpi-ok"><span class="kpi-label">المراقبون الحضور (قسمك)</span><strong id="kpi-dept-proc-p">0</strong></div>
+          <div class="kpi-card kpi-err"><span class="kpi-label">المراقبون الغياب (قسمك)</span><strong id="kpi-dept-proc-a">0</strong></div>
+        </div>
+
+        <div class="card filter-bar no-print">
+          <div class="field">
+            <label for="dept-filter-date">تصفية حسب التاريخ</label>
+            <select id="dept-filter-date"><option value="">كل التواريخ</option></select>
+          </div>
+          <div class="field grow">
+            <label for="dept-filter-search">بحث سريع</label>
+            <input type="text" id="dept-filter-search" placeholder="ابحث باسم الطالب أو الكود أو المراقب أو القاعة..." />
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>الطلبة الغائبون في قسمك</h3>
+          <div class="table-wrap mt-8">
+            <table class="data-table">
+              <thead>
+                <tr><th>التاريخ</th><th>الوجبة</th><th>القاعة / البناية</th><th>كود الطالب</th><th>اسم الطالب</th><th>المرحلة</th><th>مدير المنطقة</th></tr>
+              </thead>
+              <tbody id="dept-absents-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>مراقبو قسمك (الحضور والغياب)</h3>
+          <div class="table-wrap mt-8">
+            <table class="data-table">
+              <thead>
+                <tr><th>التاريخ</th><th>الوجبة</th><th>القاعة / البناية</th><th>الحالة</th><th>اسم المراقب</th><th>نوع الملاك</th><th>اللقب العلمي</th></tr>
+              </thead>
+              <tbody id="dept-proctors-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- تذييل بسيط -->
+  <footer class="footer no-print">
+    <span>نظام إدارة القاعات الامتحانية — كلية التقنيات الطبية | الجامعة الإسلامية</span>
+  </footer>
+
+  <!-- تحميل وحدات التطبيق بالترتيب -->
+  <script src="js/config.js"></script>
+  <script src="js/utils.js"></script>
+  <script src="js/api.js"></script>
+  <script src="js/qr.js"></script>
+  <script src="js/sector.js"></script>
+  <script src="js/admin.js"></script>
+  <script src="js/dept-head.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
